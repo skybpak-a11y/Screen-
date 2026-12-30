@@ -1,0 +1,194 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Скринер фьючерсов Binance</title>
+<style>
+:root{--bg:#f3f5f8;--card:#fff;--tx:#17202e;--mu:#667287;--ln:#d9dfe8;--up:#08875d;--dn:#c93250;color-scheme:light}
+@media(prefers-color-scheme:dark){:root{--bg:#121826;--card:#1b2335;--tx:#e6ebf5;--mu:#93a0b8;--ln:#2c3750;--up:#35d69b;--dn:#ff6b85;color-scheme:dark}}
+body{margin:0;padding:16px;background:var(--bg);color:var(--tx);font:14px system-ui,sans-serif;font-variant-numeric:tabular-nums}
+h1{font-size:20px;margin:0 0 4px}h2{font-size:15px;margin:20px 0 6px}
+#st{color:var(--mu)}
+.set{display:flex;flex-wrap:wrap;gap:10px;margin-top:12px;align-items:end}
+label{display:grid;gap:3px;color:var(--mu);font-size:12px}
+input,button{font:inherit;padding:6px 8px;border:1px solid var(--ln);border-radius:6px;background:var(--card);color:var(--tx);width:120px}
+button{cursor:pointer;width:auto}
+.box{overflow-x:auto;background:var(--card);border:1px solid var(--ln);border-radius:8px}
+table{border-collapse:collapse;width:100%;white-space:nowrap}
+th,td{padding:7px 10px;text-align:right;border-bottom:1px solid var(--ln)}
+th{color:var(--mu);font-weight:500;font-size:12px}
+th:nth-child(2),td:nth-child(2){text-align:left}
+a{color:inherit;font-weight:600}
+.u{color:var(--up)}.d{color:var(--dn)}
+body{padding:10px;padding-bottom:40px}.set label{flex:1 1 140px}.set input{width:auto;min-width:0}.set button{flex:1 1 100%;padding:12px}th,td{padding:8px 7px}
+</style>
+</head>
+<body>
+<h1>Скринер фьючерсов Binance (USDT)</h1>
+<div id="st">Подключение…</div>
+<div class="set">
+<label>Движение от, %<input id="pct" type="number" step="0.5" value="3"></label>
+<label>За сколько секунд<input id="win" type="number" value="180"></label>
+<label>Мин. объём 24ч, млн $<input id="vol" type="number" value="20"></label>
+<label>Пауза повтора, сек<input id="cd" type="number" value="300"></label>
+<label>Ликвидации от, тыс. $<input id="liq" type="number" value="200"></label>
+<label>Telegram: токен бота<input id="tok" type="password"></label>
+<label>Telegram: chat id<input id="chat"></label>
+<button id="on">Включить звук и уведомления</button>
+</div>
+<h2>⭐ Варианты для сделки (проверяйте по графику)</h2>
+<div class="box"><table><thead><tr><th>Время</th><th>Монета</th><th>Идея</th><th>Цена</th><th>Стоп</th></tr></thead><tbody id="best"></tbody></table></div>
+<h2>Сигналы</h2>
+<div class="box"><table><thead><tr><th>Время</th><th>Монета</th><th>Движение</th><th>Цена</th><th>Всплеск объёма</th><th>Фандинг</th><th>Ликвидации в окне</th></tr></thead><tbody id="sig"></tbody></table></div>
+<h2>Самые сильные движения сейчас</h2>
+<div class="box"><table><thead><tr><th>№</th><th>Монета</th><th>Движение</th><th>Цена</th><th>За 24ч</th><th>Объём 24ч</th><th>Фандинг</th></tr></thead><tbody id="top"></tbody></table></div>
+<h2>Крупные ликвидации</h2>
+<div class="box"><table><thead><tr><th>Время</th><th>Монета</th><th>Кого закрыло</th><th>Сумма</th></tr></thead><tbody id="lq"></tbody></table></div>
+
+<script>
+const $=id=>document.getElementById(id), num=id=>+$(id).value||0;
+for(const i of document.querySelectorAll('input')){
+  try{const v=localStorage.getItem('scr_'+i.id);if(v!==null)i.value=v}catch(e){}
+  i.onchange=()=>{try{localStorage.setItem('scr_'+i.id,i.value)}catch(e){}};
+}
+const S={}, W={}; // данные по монетам и наблюдение после сигнала
+let audio,last=Date.now(),ws,got=0,rest=false,busy=false,code='';
+
+$('on').onclick=()=>{
+  audio=audio||new AudioContext();audio.resume();beep(true);
+  if(window.Notification)Notification.requestPermission();
+  if(navigator.wakeLock)navigator.wakeLock.request('screen').catch(()=>{});
+  $('on').textContent='Звук и вибрация включены';
+};
+function beep(up){
+  if(navigator.vibrate)navigator.vibrate(up?200:[100,80,100]);
+  if(!audio)return;
+  const o=audio.createOscillator(),g=audio.createGain();
+  o.frequency.value=up?880:330;g.gain.value=.15;
+  o.connect(g).connect(audio.destination);o.start();o.stop(audio.currentTime+.25);
+}
+function notify(text){
+  try{if(window.Notification&&Notification.permission==='granted')new Notification(text)}catch(e){}
+  const t=$('tok').value.trim(),c=$('chat').value.trim();
+  if(t&&c)fetch(`https://api.telegram.org/bot${t}/sendMessage?chat_id=${encodeURIComponent(c)}&text=${encodeURIComponent(text)}`)
+    .then(r=>{if(!r.ok)$('st').textContent='Telegram отклонил сообщение: проверьте токен и chat id'})
+    .catch(()=>$('st').textContent='Не удалось отправить в Telegram');
+}
+const link=s=>`<a target="_blank" href="https://www.binance.com/ru/futures/${s}">${s.replace('USDT','')}</a>`;
+const pc=v=>`<span class="${v>=0?'u':'d'}">${v>=0?'+':''}${v.toFixed(2)}%</span>`;
+const money=v=>v>=1e9?(v/1e9).toFixed(1)+' млрд $':v>=1e6?(v/1e6).toFixed(1)+' млн $':Math.round(v/1e3)+' тыс. $';
+const fund=x=>x.f===undefined?'—':(x.f*100).toFixed(4)+'%';
+const time=()=>new Date().toLocaleTimeString('ru');
+function row(body,cells,max=50){
+  const tr=$(body).insertRow(0);
+  tr.innerHTML=cells.map(c=>`<td>${c}</td>`).join('');
+  while($(body).rows.length>max)$(body).deleteRow(-1);
+  return tr;
+}
+const get=s=>S[s]||(S[s]={h:[],l:[],al:{},move:0});
+
+function onTicker(t){
+  if(!t.s.endsWith('USDT'))return;
+  const x=get(t.s),now=Date.now(),p=+t.c;
+  x.p=p;x.q=+t.q;x.day=(p/+t.o-1)*100;x.t=now;
+  x.h.push([now,p]);
+  while(x.h[0][0]<now-num('win')*1000)x.h.shift();
+  let lo=p,hi=p;
+  for(const [,v] of x.h){if(v<lo)lo=v;if(v>hi)hi=v}
+  const up=(p/lo-1)*100,down=(p/hi-1)*100;
+  x.move=up>=-down?up:down;
+  check(t.s,x,now);
+  const th=num('pct');
+  if(th<=0||Math.abs(x.move)<th||x.q<num('vol')*1e6)return;
+  const dir=x.move>0?1:-1,a=x.al[dir];
+  // повтор раньше паузы только если движение выросло ещё на один порог
+  if(a&&now-a.t<num('cd')*1000&&Math.abs(x.move)<a.m+th)return;
+  x.al[dir]={t:now,m:Math.abs(x.move)};
+  signal(t.s,x);
+}
+async function signal(s,x){
+  const move=x.move,liq=x.l.reduce((a,b)=>a+(b[0]>Date.now()-num('win')*1000?b[1]:0),0);
+  const tr=row('sig',[time(),link(s),pc(move),x.p,'…',fund(x),liq?money(liq):'—']);
+  beep(move>0);
+  const w=W[s]={dir:move>0?1:-1,t:Date.now(),start:x.p/(1+move/100),ext:x.p,tExt:Date.now(),low:x.p,tLow:Date.now(),k:0,liq};
+  let k='';
+  try{
+    const r=await fetch(`https://fapi.binance.com/fapi/v1/klines?symbol=${encodeURIComponent(s)}&interval=1m&limit=32`);
+    const v=(await r.json()).map(c=>+c[7]);
+    const base=v.slice(0,-2).reduce((a,b)=>a+b,0)/(v.length-2);
+    if(base>0)k='×'+(Math.max(...v.slice(-2))/base).toFixed(1);
+  }catch(e){}
+  tr.cells[4].textContent=k||'—';
+  w.k=+k.slice(1)||0;
+  notify(`${move>0?'🟢 РОСТ':'🔴 ПАДЕНИЕ'} ${s} ${move.toFixed(2)}% за ${num('win')}с, цена ${x.p}${k?', объём '+k:''}`);
+}
+// отметка только после подтверждения: отскок после падения или удержание после пампа
+function check(s,x,now){
+  const w=W[s];if(!w)return;
+  if(now-w.t>900000){delete W[s];return}
+  const p=x.p,th=num('pct');
+  if(w.dir>0?p>w.ext:p<w.ext){w.ext=w.low=p;w.tExt=w.tLow=now;return}
+  let idea,stop;
+  if(w.dir<0){
+    const b=(p/w.ext-1)*100,liq=x.l.reduce((a,c)=>a+(c[0]>w.t-num('win')*1000?c[1]:0),0);
+    if(now-w.tExt>=60000&&b>=th*.25&&b<=th*.6&&(w.k>=5||liq>=num('liq')*1000)){idea='лонг: отскок';stop=w.ext*.997}
+  }else{
+    if(p<w.low){w.low=p;w.tLow=now}
+    const r=(w.ext-w.low)/(w.ext-w.start);
+    if(r>=.2&&r<=.5&&now-w.tLow>=30000&&(p/w.low-1)*100>=th*.1&&p<w.ext&&w.k>=3&&x.f<=.0005){idea='лонг: продолжение';stop=w.low*.997}
+  }
+  if(!idea)return;
+  delete W[s];
+  const st=+stop.toPrecision(5),risk=((1-st/p)*100).toFixed(1);
+  row('best',[time(),link(s),idea,p,`${st} (−${risk}%)`],20);
+  beep(true);notify(`⭐ ${s}: ${idea}, цена ${p}, стоп ${st}`);
+}
+function onLiq(e){
+  const o=e.o;if(!o.s.endsWith('USDT'))return;
+  const sum=+o.ap*+o.z,x=get(o.s),now=Date.now();
+  x.l=x.l.filter(a=>a[0]>now-num('win')*1000);x.l.push([now,sum]);
+  if(sum>=num('liq')*1000)
+    row('lq',[time(),link(o.s),o.S==='SELL'?'<span class="d">лонг</span>':'<span class="u">шорт</span>',money(sum)],30);
+}
+function connect(){
+  last=Date.now();
+  ws=new WebSocket('wss://fstream.binance.com/market/stream?streams=!miniTicker@arr/!markPrice@arr@1s/!forceOrder@arr');
+  ws.onmessage=m=>{
+    last=got=Date.now();rest=false;
+    const {stream,data}=JSON.parse(m.data);
+    if(!stream)return;
+    if(stream.startsWith('!miniTicker'))data.forEach(onTicker);
+    else if(stream.startsWith('!markPrice'))data.forEach(d=>{if(d.s.endsWith('USDT'))get(d.s).f=+d.r});
+    else (Array.isArray(data)?data:[data]).forEach(onLiq);
+  };
+  ws.onclose=e=>{code=e.code;if(!rest)$('st').textContent=`Поток недоступен (код ${code}), пробую запасной режим…`;setTimeout(connect,rest?30000:3000)};
+}
+setInterval(()=>{
+  if(ws.readyState<2&&Date.now()-last>15000){$('st').textContent='Нет данных от Binance, переподключаюсь…';ws.close();return}
+  const fresh=Object.entries(S).filter(([,x])=>x.t>Date.now()-num('win')*1000&&x.q>=num('vol')*1e6);
+  if((ws.readyState===1||rest)&&fresh.length)$('st').textContent=`${rest?'Запасной режим (без ликвидаций)':'Онлайн'}. Монет под фильтром: ${fresh.length}. Обновлено ${time()}`;
+  fresh.sort((a,b)=>Math.abs(b[1].move)-Math.abs(a[1].move));
+  $('top').innerHTML=fresh.slice(0,15).map(([s,x],i)=>`<tr><td>${i+1}</td><td>${link(s)}</td><td>${pc(x.move)}</td><td>${x.p}</td><td>${pc(x.day)}</td><td>${money(x.q)}</td><td>${fund(x)}</td></tr>`).join('');
+},1000);
+// запасной режим: обычные запросы, если поток молчит дольше 10 секунд
+const started=Date.now();
+const api=async p=>{const r=await fetch('https://fapi.binance.com/fapi/v1/'+p,{signal:AbortSignal.timeout(8000)});if(!r.ok)throw new Error('HTTP '+r.status);return r.json()};
+setInterval(async()=>{
+  if(busy||Date.now()-Math.max(got,started)<10000)return;
+  busy=true;
+  try{
+    const [tk,pi]=await Promise.all([api('ticker/24hr'),api('premiumIndex')]);
+    rest=true;
+    for(const d of pi)if(d.symbol.endsWith('USDT'))get(d.symbol).f=+d.lastFundingRate;
+    for(const t of tk)onTicker({s:t.symbol,c:t.lastPrice,o:t.openPrice,q:t.quoteVolume});
+  }catch(e){
+    rest=false;
+    $('st').textContent=`Binance недоступен: поток (код ${code||'нет'}), запросы (${e.message}). Проверьте другую сеть.`;
+  }
+  busy=false;
+},3000);
+connect();
+</script>
+</body>
+</html>
