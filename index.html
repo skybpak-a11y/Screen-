@@ -23,6 +23,10 @@ a{color:inherit;font-weight:600}
 .u{color:var(--up)}.d{color:var(--dn)}
 body{padding:10px;padding-bottom:40px}.set label{flex:1 1 140px}.set input{width:auto;min-width:0}.set button{flex:1 1 100%;padding:12px}th,td{padding:8px 7px}
 #hint td{white-space:normal;text-align:left;min-width:60px}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:6px}.two>div{min-width:0}
+.two th,.two td{padding:6px 5px;font-size:13px}
+#early td:first-child,#sig td:first-child,#strong td:first-child{text-align:left}
+small{display:block;color:var(--mu);font-size:11px;white-space:normal}
 </style>
 </head>
 <body>
@@ -36,29 +40,22 @@ body{padding:10px;padding-bottom:40px}.set label{flex:1 1 140px}.set input{width
 <label>Ликвидации от, тыс. $<input id="liq" type="number" value="200"></label>
 <label>Ранний сигнал от, %<input id="ep" type="number" step="0.1" value="1.5"></label>
 <label>Ранний: за секунд<input id="es" type="number" value="15"></label>
+<label>Сильный: движение от, %<input id="sp1" type="number" step="0.5" value="5"></label>
+<label>Сильный: объём от, ×<input id="sk" type="number" step="0.5" value="3"></label>
 <label>Telegram: токен бота<input id="tok" type="password"></label>
 <label>Telegram: chat id<input id="chat"></label>
 <button id="on">Включить звук и уведомления</button>
 </div>
 <div id="btc" style="color:var(--dn);font-weight:600;margin-top:10px"></div>
-<details style="margin-top:12px"><summary><b>❓ Подсказки: как читать</b></summary>
-<p>⚡ <b>Ранний</b>: рывок только начался. Это повод открыть график, а не входить.</p>
-<p>🔔 <b>Сигнал</b>: сильное движение. ⭐ <b>Вариант</b>: прошло подтверждение, но проверьте график и поставьте стоп.</p>
-<p><b>Объём ×5</b>: торгуют в 5 раз активнее обычного.</p>
-<p><b>Спред</b>: разница между покупкой и продажей. ✅ до 0,05%, 🟡 до 0,15%, ⛔ выше: по маркету дорого.</p>
-<p><b>Покупки</b>: доля рыночных покупок за 1–2 минуты. От 60% давят покупатели, до 40% продавцы.</p>
-<p><b>Откр. интерес</b> растёт: открывают новые позиции. Падает: закрывают старые.</p>
-<p><b>Фандинг</b> плюс: платят лонги (их много). Минус: платят шорты.</p>
-</details>
-<h2>💡 Подсказки</h2>
-<div class="box" id="hbox" style="overflow-y:auto"><table><thead><tr><th>Время</th><th>Монета</th><th>Что делать</th></tr></thead><tbody id="hint"></tbody></table></div>
-<h2>⚡ Ранние рывки</h2>
-<div class="box"><table><thead><tr><th>Время</th><th>Монета</th><th>Рывок</th><th>Цена</th></tr></thead><tbody id="early"></tbody></table></div>
+<div class="two">
+<div><h2>⚡ Ранние рывки</h2><div class="box"><table><thead><tr><th>Монета</th><th>Движение</th></tr></thead><tbody id="early"></tbody></table></div></div>
+<div><h2>🔔 Сигналы</h2><div class="box"><table><thead><tr><th>Монета</th><th>Движение</th></tr></thead><tbody id="sig"></tbody></table></div></div>
+</div>
+<h2>🔥 Сильные сигналы</h2>
+<div class="box"><table><thead><tr><th>Монета</th><th>Движение</th><th>Объём и детали</th></tr></thead><tbody id="strong"></tbody></table></div>
 <h2>📉 Долго падают</h2>
 <div id="fst" style="color:var(--mu);margin-bottom:6px">Собираю данные, это займёт около минуты…</div>
 <div class="box" style="max-height:330px;overflow-y:auto"><table><thead><tr><th>Падает</th><th>Монета</th><th>Всего</th><th>От дна</th></tr></thead><tbody id="fall"></tbody></table></div>
-<h2>Сигналы</h2>
-<div class="box"><table><thead><tr><th>Время</th><th>Монета</th><th>Движение</th><th>Цена</th><th>Всплеск объёма</th><th>Фандинг</th><th>Ликвидации в окне</th><th>Откр. интерес 15м</th><th>Спред</th><th>Покупки</th></tr></thead><tbody id="sig"></tbody></table></div>
 <h2>Самые сильные движения сейчас</h2>
 <div class="box"><table><thead><tr><th>№</th><th>Монета</th><th>Движение</th><th>Цена</th><th>За 24ч</th><th>Объём 24ч</th><th>Фандинг</th></tr></thead><tbody id="top"></tbody></table></div>
 <h2>Крупные ликвидации</h2>
@@ -99,6 +96,18 @@ function chime(){
     o.connect(g).connect(audio.destination);o.start(t);o.stop(t+(i===2?.45:.15));
   });
 }
+// разные звуки: рывок, сигнал (beep), сильный сигнал
+function tones(list,type,len,vib){
+  if(navigator.vibrate)navigator.vibrate(vib);
+  if(!audio)return;
+  list.forEach((f,i)=>{
+    const o=audio.createOscillator(),g=audio.createGain(),t=audio.currentTime+i*len;
+    o.type=type;o.frequency.value=f;g.gain.value=type==='sine'?.25:.15;
+    o.connect(g).connect(audio.destination);o.start(t);o.stop(t+len*.8);
+  });
+}
+const tick=()=>tones([1800,1800],'sine',.08,60);
+const siren=()=>tones([500,1000,500,1000,500,1000],'sawtooth',.16,[300,100,300,100,300]);
 function notify(text){
   try{if(window.Notification&&Notification.permission==='granted')new Notification(text)}catch(e){}
   const t=$('tok').value.trim(),c=$('chat').value.trim();
@@ -141,41 +150,32 @@ function onTicker(t){
   signal(t.s,x);
 }
 async function signal(s,x){
-  const move=x.move,liq=x.l.reduce((a,b)=>a+(b[0]>Date.now()-num('win')*1000?b[1]:0),0);
-  const tr=row('sig',[time(),link(s),pc(move),x.p,'…',fund(x),liq?money(liq):'—','…','…','…']);
-  beep(move>0);
-  const w=W[s]={dir:move>0?1:-1,t:Date.now(),start:x.p/(1+move/100),ext:x.p,tExt:Date.now(),low:x.p,tLow:Date.now(),k:0,liq};
-  let k='',buy='',sp='';
-  try{
-    const r=await fetch(`https://fapi.binance.com/fapi/v1/klines?symbol=${encodeURIComponent(s)}&interval=1m&limit=32`);
-    const a=await r.json(),v=a.map(c=>+c[7]);
-    const two=a.slice(-2),all=two.reduce((n,c)=>n+ +c[7],0);
-    if(all>0){const b=two.reduce((n,c)=>n+ +c[10],0)/all*100;buy=b.toFixed(0)+'% '+(b>=60?'🟢':b<=40?'🔴':'⚪')}
-    const base=v.slice(0,-2).reduce((a,b)=>a+b,0)/(v.length-2);
-    if(base>0)k='×'+(Math.max(...v.slice(-2))/base).toFixed(1);
-  }catch(e){}
-  tr.cells[4].textContent=k||'—';
-  let oi='';
-  try{
-    const r=await fetch(`https://fapi.binance.com/futures/data/openInterestHist?symbol=${encodeURIComponent(s)}&period=5m&limit=4`,{signal:AbortSignal.timeout(8000)});
-    const a=await r.json(),d=(a[a.length-1].sumOpenInterest/a[0].sumOpenInterest-1)*100;
-    if(isFinite(d))oi=(d>=0?'+':'')+d.toFixed(1)+'%';
-  }catch(e){}
-  tr.cells[7].textContent=oi||'—';
-  try{
-    const r=await fetch(`https://fapi.binance.com/fapi/v1/ticker/bookTicker?symbol=${encodeURIComponent(s)}`,{signal:AbortSignal.timeout(8000)});
-    const b=await r.json(),v=(b.askPrice-b.bidPrice)/((+b.askPrice+ +b.bidPrice)/2)*100;
-    if(isFinite(v))sp=v.toFixed(3)+'% '+(v<=.05?'✅':v<=.15?'🟡':'⛔');
-  }catch(e){}
-  tr.cells[8].textContent=sp||'—';tr.cells[9].textContent=buy||'—';
-  w.k=+k.slice(1)||0;
-
-  const tip=hint({d:move>0?1:-1,k:k?+k.slice(1):null,l:liq,f:x.f,m:Math.abs(move),day:x.day,q:x.q,btc:S.BTCUSDT?S.BTCUSDT.move:null},parseFloat(sp),parseFloat(buy),parseFloat(oi));
-  H.unshift([time(),link(s),`${pc(move)} ${tip}`]);H=H.slice(0,10);
-  try{localStorage.setItem('scr_hints',JSON.stringify(H))}catch(e){}
-  showHints();
-  notify(`💡 ${s}: ${tip}`);
-  notify(`${move>0?'🟢 РОСТ':'🔴 ПАДЕНИЕ'} ${s} ${move.toFixed(2)}% за ${num('win')}с, цена ${x.p}${k?', объём '+k:''}${oi?', ОИ '+oi:''}${sp?', спред '+sp:''}${buy?', покупки '+buy:''}`);
+  const move=x.move,up=move>0,name=link(s)+`<small>${time()}</small>`;
+  const liq=x.l.reduce((a,b)=>a+(b[0]>Date.now()-num('win')*1000?b[1]:0),0);
+  const w=W[s]={dir:up?1:-1,t:Date.now(),start:x.p/(1+move/100),ext:x.p,tExt:Date.now(),low:x.p,tLow:Date.now(),k:0,liq};
+  const tr=row('sig',[name,pc(move)+'<small>…</small>'],30);
+  const api1=async p=>{try{return await (await fetch('https://fapi.binance.com/'+p,{signal:AbortSignal.timeout(6000)})).json()}catch(e){return null}};
+  const q=encodeURIComponent(s);
+  const [a,b,o]=await Promise.all([
+    api1(`fapi/v1/klines?symbol=${q}&interval=1m&limit=32`),
+    api1(`fapi/v1/ticker/bookTicker?symbol=${q}`),
+    api1(`futures/data/openInterestHist?symbol=${q}&period=5m&limit=4`)]);
+  const info=[];let k=0;
+  if(Array.isArray(a)&&a.length>2){
+    const v=a.map(c=>+c[7]),base=v.slice(0,-2).reduce((n,c)=>n+c,0)/(v.length-2),two=a.slice(-2),all=two.reduce((n,c)=>n+ +c[7],0);
+    if(base>0){k=Math.max(...v.slice(-2))/base;info.push('×'+k.toFixed(1))}
+    if(all>0)info.push('покупки '+(two.reduce((n,c)=>n+ +c[10],0)/all*100).toFixed(0)+'%');
+  }
+  w.k=k;
+  const spr=b?(b.askPrice-b.bidPrice)/((+b.askPrice+ +b.bidPrice)/2)*100:NaN;
+  if(isFinite(spr))info.push('спред '+spr.toFixed(2)+'%'+(spr>.15?' ⛔':''));
+  if(Array.isArray(o)&&o.length){const d=(o[o.length-1].sumOpenInterest/o[0].sumOpenInterest-1)*100;if(isFinite(d))info.push('ОИ '+(d>=0?'+':'')+d.toFixed(1)+'%')}
+  if(liq)info.push('ликв. '+money(liq));
+  tr.cells[1].innerHTML=pc(move)+`<small>${info[0]||'—'}</small>`;
+  const strong=Math.abs(move)>=num('sp1')&&k>=num('sk');
+  if(strong){row('strong',[name,pc(move),`<small>${info.join(' · ')}</small>`],20);siren()}
+  else beep(up);
+  notify(`${strong?'🔥 СИЛЬНЫЙ ':''}${up?'🟢 РОСТ':'🔴 ПАДЕНИЕ'} ${s} ${move.toFixed(2)}% за ${num('win')}с, ${info.join(', ')}`);
 }
 // отметка только после подтверждения: отскок после падения или удержание после пампа
 function check(s,x,now){
@@ -208,8 +208,8 @@ function early(s,x,now){
   const m=(x.p/from[1]-1)*100;
   if(Math.abs(m)<th)return;
   x.early=now;
-  row('early',[time(),link(s),pc(m),x.p],15);
-  beep(m>0);notify(`⚡ ${s} ${m.toFixed(2)}% за ${num('es')}с`);
+  row('early',[link(s)+`<small>${time()}</small>`,pc(m)],30);
+  tick();notify(`⚡ ${s} ${m.toFixed(2)}% за ${num('es')}с`);
 }
 let btcLast=0;
 function btcAlert(x,now){
@@ -219,23 +219,6 @@ function btcAlert(x,now){
     const text=`🚨 BTC ${m>0?'+':''}${m.toFixed(2)}% за минуту: проверьте открытые позиции`;
     $('btc').textContent=text;beep(m>0);notify(text);
   }else if(now-btcLast>300000)$('btc').textContent='';
-}
-// подсказка по текущим данным; NaN = данных нет
-function hint(r,sp,buy,oi){
-  let t;
-  if(sp>.15)t='⛔ Пропустить: широкий спред, по маркету дорого.';
-  else if(r.k!==null&&r.k<2)t='✋ Пропустить: объём слабый.';
-  else if(isNaN(buy)||isNaN(oi))t='✋ Ждать: не хватает данных.';
-  else if(r.d>0){
-    if(buy>=60&&oi>0)t='🟢 Покупатели давят, интерес растёт: шортить рано. Лонг только после отката и удержания.';
-    else if(buy<=45||r.f>.0005)t='👀 Рост может выдыхаться: ждать ⭐ на шорт, заранее не входить.';
-    else t='✋ Явного перевеса нет: ждать.';
-  }else{
-    if(buy<=40&&oi>0)t='🔴 Продавцы давят, интерес растёт: нож не ловить.';
-    else if(oi<0&&buy>=50)t='👀 Позиции закрываются, покупатели вернулись: возможен отскок, ждать ⭐.';
-    else t='✋ Дно не подтверждено: ждать.';
-  }
-  return t;
 }
 function onLiq(e){
   const o=e.o;if(!o.s.endsWith('USDT'))return;
@@ -288,6 +271,7 @@ async function news(){
     const now=Date.now(),day=86400000,ev=[];
     for(const c of (await r.json()).symbols){
       if(!c.symbol.endsWith('USDT')||!c.contractType.includes('PERPETUAL'))continue;
+      get(c.symbol).listed=c.onboardDate;
       if(c.onboardDate>now-3*day)ev.push([c.onboardDate>now?'🆕 Скоро листинг':'🆕 Новый фьючерс',c.symbol,c.onboardDate]);
       if(c.deliveryDate>now&&c.deliveryDate<now+30*day)ev.push(['⚠️ Делистинг',c.symbol,c.deliveryDate]);
     }
@@ -303,14 +287,6 @@ async function news(){
   }catch(e){$('news').innerHTML='<tr><td>Не удалось получить список, повторю через 5 минут</td></tr>'}
 }
 news();setInterval(news,300000);
-let H=[];try{H=JSON.parse(localStorage.getItem('scr_hints'))||[]}catch(e){}
-function showHints(){
-  $('hint').innerHTML=H.map(h=>`<tr>${h.map(c=>`<td>${c}</td>`).join('')}</tr>`).join('');
-  const rows=[...$('hint').rows].slice(0,4);
-  if(rows.length)$('hbox').style.maxHeight=rows.reduce((n,r)=>n+r.offsetHeight,$('hint').previousElementSibling.offsetHeight)+2+'px';
-  $('hbox').scrollTop=0;
-}
-showHints();
 // затяжное падение по часовым свечам за 7 дней: от вершины без отскоков больше 7%
 function downtrend(k){
   const c=k.map(a=>+a[4]),n=c.length-1;
@@ -334,18 +310,32 @@ async function scan(){
     try{
       const r=await fetch(`https://fapi.binance.com/fapi/v1/klines?symbol=${encodeURIComponent(s)}&interval=1h&limit=168`,{signal:AbortSignal.timeout(8000)});
       if(r.status===429||r.status===418)break; // Binance просит притормозить
-      const d=downtrend(await r.json());
-      if(d)out.push([s,d]);
+      const k=await r.json(),d=downtrend(k);
+      if(d){
+        const range=(Math.max(...k.map(c=>+c[2]))/Math.min(...k.map(c=>+c[3]))-1)*100;
+        const fresh=S[s].listed>Date.now()-180*86400000;
+        if(fresh||range>=30){d.tag=fresh?'🆕':'⚡';out.push([s,d])}
+      }
     }catch(e){fails++}
     if(i%10===0)$('fst').textContent=`Проверяю монеты: ${i+1} из ${list.length}…`;
     await new Promise(ok=>setTimeout(ok,200));
   }
   const dur=d=>(d.full?'от ':'')+(d.h<24?d.h+' ч':(Math.floor(d.h/24)+1)+'-й день');
-  $('fall').innerHTML=out.sort((a,b)=>b[1].h-a[1].h).map(([s,d])=>`<tr><td>${d.h<24?'🟠':'🔴'} ${dur(d)}</td><td>${link(s)}</td><td>${pc(d.drop)}</td><td>${pc(d.up)}</td></tr>`).join('');
-  $('fst').textContent=`🔴 больше суток, 🟠 несколько часов. Найдено: ${out.length}${fails?', не загрузились: '+fails:''}. Обновлено ${time()}`;
+  $('fall').innerHTML=out.sort((a,b)=>b[1].h-a[1].h).map(([s,d])=>`<tr><td>${d.h<24?'🟠':'🔴'} ${dur(d)}</td><td>${link(s)} ${d.tag}</td><td>${pc(d.drop)}</td><td>${pc(d.up)}</td></tr>`).join('');
+  $('fst').textContent=`🔴 больше суток, 🟠 несколько часов, 🆕 листинг до полугода, ⚡ волатильная. Найдено: ${out.length}${fails?', не загрузились: '+fails:''}. Обновлено ${time()}`;
   scanning=false;
 }
 setTimeout(scan,15000);setInterval(scan,900000);
+// в трёх списках видно по 6 строк, при новой записи прокрутка возвращается наверх
+for(const id of ['early','sig','strong']){
+  const body=$(id),table=body.parentElement,box=table.parentElement;
+  box.style.overflowY='auto';
+  new ResizeObserver(()=>{
+    const rows=[...body.rows].slice(0,6);
+    if(rows.length)box.style.maxHeight=rows.reduce((h,r)=>h+r.offsetHeight,table.tHead.offsetHeight)+2+'px';
+  }).observe(table);
+  new MutationObserver(m=>{if(m.some(x=>x.target===body&&x.addedNodes.length))box.scrollTop=0}).observe(body,{childList:true});
+}
 connect();
 </script>
 </body>
