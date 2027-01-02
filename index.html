@@ -27,13 +27,26 @@ body{padding:10px;padding-bottom:40px}.set label{flex:1 1 140px}.set input{width
 .two th,.two td{padding:6px 5px;font-size:13px}
 #early td:first-child,#sig td:first-child,#strong td:first-child{text-align:left}
 small{display:block;color:var(--mu);font-size:11px;white-space:normal}
+body{font-size:12px;max-width:720px;margin:0 auto;padding:8px;padding-bottom:30px}
+h1{font-size:15px}h2{font-size:13px;margin:10px 0 4px}
+th,td{padding:3px 5px}.two th,.two td{padding:3px 5px;font-size:12px}
+small{display:inline;margin-left:4px;font-size:10px}#kn small,#dump small{display:block;margin:0}
+#on{padding:6px!important}
+#simple{grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:6px!important}
 </style>
 </head>
 <body>
 <h1>Скринер фьючерсов Binance (USDT)</h1>
 <div id="st">Подключение…</div>
 <div style="margin:10px 0"><button id="on" style="width:100%;padding:12px">Включить звук и уведомления</button></div>
+<div id="upd" style="color:var(--mu);margin-bottom:4px"></div>
 <div id="simple" style="display:grid;gap:10px"></div>
+<div class="two">
+<div><h2>⚡ Ранние рывки</h2><div class="box"><table><thead><tr><th>Монета</th><th>Движение</th></tr></thead><tbody id="early"></tbody></table></div></div>
+<div><h2>🔔 Сигналы</h2><div class="box"><table><thead><tr><th>Монета</th><th>Движение</th></tr></thead><tbody id="sig"></tbody></table></div></div>
+</div>
+<h2>🔥 Сильные сигналы</h2>
+<div class="box"><table><thead><tr><th>Монета</th><th>Движение</th><th>Объём и детали</th></tr></thead><tbody id="strong"></tbody></table></div>
 <details style="margin-top:16px"><summary style="padding:12px 0;font-weight:700">⚙️ Настройки и подробности</summary>
 <div class="set">
 <label>Движение от, %<input id="pct" type="number" step="0.5" value="3"></label>
@@ -48,6 +61,7 @@ small{display:block;color:var(--mu);font-size:11px;white-space:normal}
 <label>Шорт: спуск идёт от, часов<input id="sh" type="number" value="12"></label>
 <label>Карточка: движение от, %<input id="kp" type="number" step="0.5" value="4"></label>
 <label>Макс. убыток на сделку, $<input id="loss" type="number" value="10"></label>
+<label>Макс. сумма сделки, $<input id="cap" type="number" value="500"></label>
 <label>Telegram: токен бота<input id="tok" type="password"></label>
 <label>Telegram: chat id<input id="chat"></label>
 </div>
@@ -57,12 +71,6 @@ small{display:block;color:var(--mu);font-size:11px;white-space:normal}
 <h2>🎯 После пампа: ждём слив</h2>
 <label>Следить всегда (через запятую)<input id="watch" style="width:100%;box-sizing:border-box" placeholder="BICO, STAR, TURBO"></label>
 <div id="dump" style="display:grid;gap:8px;margin-top:8px;max-height:460px;overflow-y:auto"><div style="color:var(--mu)">Ищу, около минуты…</div></div>
-<div class="two">
-<div><h2>⚡ Ранние рывки</h2><div class="box"><table><thead><tr><th>Монета</th><th>Движение</th></tr></thead><tbody id="early"></tbody></table></div></div>
-<div><h2>🔔 Сигналы</h2><div class="box"><table><thead><tr><th>Монета</th><th>Движение</th></tr></thead><tbody id="sig"></tbody></table></div></div>
-</div>
-<h2>🔥 Сильные сигналы</h2>
-<div class="box"><table><thead><tr><th>Монета</th><th>Движение</th><th>Объём и детали</th></tr></thead><tbody id="strong"></tbody></table></div>
 <h2>📐 Проторговка у уровня</h2>
 <div id="rst" style="color:var(--mu);margin-bottom:6px">Ищу, это займёт пару минут…</div>
 <div class="box" style="max-height:330px;overflow-y:auto"><table><thead><tr><th>Монета</th><th>У границы</th><th>До уровня</th><th>Ширина</th></tr></thead><tbody id="range"></tbody></table></div>
@@ -253,7 +261,7 @@ function knifeDraw(){
       [down?btc>-.3:btc<.3,`BTC ${btc.toFixed(2)}%`],
       [k.spr<=.15,`спред ${isFinite(k.spr)?k.spr.toFixed(2)+'%':'—'}`]];
     const n=checks.filter(c=>c[0]).length,ready=n>=5&&checks[0][0]&&checks[1][0];
-    const stop=+(k.ext*(down?.995:1.005)).toPrecision(4),risk=Math.abs(1-stop/x.p)*100;
+    const stop=+(down?Math.min(k.ext*.995,x.p*.985):Math.max(k.ext*1.005,x.p*1.015)).toPrecision(4),risk=Math.abs(1-stop/x.p)*100;
     if(ready&&now-k.ding>60000){k.ding=now;chimeKnife();notify(`✅ ${s}: ${down?'падение':'памп'} тормозит ${n}/7, цена ${x.p}, стоп ${stop}`)}
     ADV.k.push({s,go:ready,short:!down,stop,title:down?(ready?'Падение остановилось':'Сильно падает'):(ready?'Рост остановился':'Сильно растёт'),wait:down?'Пока НЕ покупать':'Пока НЕ шортить'});
     const at=x.h24&&x.l24?`за 24ч ${pc(x.day)}, до максимума ${((x.h24/x.p-1)*100).toFixed(1)}%, до минимума ${((1-x.l24/x.p)*100).toFixed(1)}%`:'';
@@ -261,7 +269,7 @@ function knifeDraw(){
 <b>${down?'🔪':'🚀'} ${link(s)}</b> ${x.p} ${pc((x.p/k.from-1)*100)} · <b>${n}/7</b> ${ready?(down?'✅ смотрите лонг':'✅ смотрите шорт'):'⛔ рано'}
 <div><b>${driver(!down,k.oi)||'⚪ жду данные по интересу'}</b></div>
 <small>${checks.map(c=>(c[0]?'✅ ':'▫️ ')+c[1]).join('<br>')}</small>
-Стоп ${stop} (риск ${risk.toFixed(1)}%) · позиция до ${Math.round(num('loss')/(risk/100+.001))} $
+Стоп ${stop} (риск ${risk.toFixed(1)}%) · позиция до ${size(risk)} $
 <small>${at}<br>открытый интерес ${isFinite(k.oi)?k.oi.toFixed(1)+'%':'—'} · фандинг ${fund(x)}</small></div>`);
   }
   $('kn').innerHTML=cards.join('')||'<div style="color:var(--mu)">Пока резких движений нет</div>';
@@ -426,7 +434,7 @@ for(const id of ['early','sig','strong']){
   box.style.overflowY='auto';
   new ResizeObserver(()=>{
     const rows=[...body.rows].slice(0,6);
-    if(rows.length)box.style.maxHeight=rows.reduce((h,r)=>h+r.offsetHeight,table.tHead.offsetHeight)+2+'px';
+    if(rows.length&&rows[0].offsetHeight)box.style.maxHeight=rows.reduce((h,r)=>h+r.offsetHeight,table.tHead.offsetHeight)+2+'px';
   }).observe(table);
   new MutationObserver(m=>{if(m.some(x=>x.target===body&&x.addedNodes.length))box.scrollTop=0}).observe(body,{childList:true});
 }
@@ -452,7 +460,7 @@ function dumpSigns(k){
       [broke||(price-bot)/(top-bot)<=.25,broke?'пробита нижняя граница':'цена у нижней границы'],
       [sell>=53,`продажи ${isFinite(sell)?sell.toFixed(0)+'%':'—'}`]]};
 }
-const told={};let dumping=false;
+const told={};let dumping=false,dumpAt='';
 async function scanDump(){
   if(dumping)return;
   const watch=$('watch').value.toUpperCase().split(/[ ,;]+/).filter(Boolean).map(w=>w.endsWith('USDT')?w:w+'USDT');
@@ -479,7 +487,7 @@ async function scanDump(){
   out.sort((a,b)=>(b[1].broke-a[1].broke)||(b[1].n-a[1].n));
   ADV.d=[];
   $('dump').innerHTML=out.map(([s,d])=>{
-    const stop=+((d.broke?d.bot*1.015:d.top*1.005)).toPrecision(4),risk=(stop/d.price-1)*100;
+    const stop=+Math.max(d.broke?d.bot*1.015:d.top*1.005,d.price*1.015).toPrecision(4),risk=(stop/d.price-1)*100;
     const squeeze=d.f<=-.001,go=d.broke&&d.n>=5&&!squeeze&&risk>0&&risk<=10;
     const status=squeeze?'⛔ шортов слишком много, риск выноса вверх':go?'🔻 пробой вниз, проверьте график':d.broke?'⚠️ пробой слабый':'⏳ ждать пробоя';
     if(go&&Date.now()-(told[s]||0)>3600000){told[s]=Date.now();siren();notify(`🔻 ${s}: пробой вниз после пампа ${d.n}/8, цена ${d.price}, стоп ${stop}`)}
@@ -487,27 +495,31 @@ async function scanDump(){
     return `<div class="box" style="padding:10px;flex-shrink:0;border-color:var(${go?'--dn':'--ln'})">
 <b>${link(s)}</b> ${d.price} · от пика ${pc(d.off)} · <b>${d.n}/8</b><div><b>${status}</b></div>
 <small>${d.checks.map(c=>(c[0]?'✅ ':'▫️ ')+c[1]).join('<br>')}${d.repeat?'<br>⚠️ здесь уже были повторные рывки вверх':''}</small>
-Уровень пробоя ${+d.bot.toPrecision(4)}${risk>0?` · стоп ${stop} (${risk.toFixed(1)}%) · позиция до ${Math.round(num('loss')/(risk/100+.001))} $`:''}</div>`;
+Уровень пробоя ${+d.bot.toPrecision(4)}${risk>0?` · стоп ${stop} (${risk.toFixed(1)}%) · позиция до ${size(risk)} $`:''}</div>`;
   }).join('')||'<div style="color:var(--mu)">Сейчас подходящих нет</div>';
-  dumping=false;
+  dumping=false;dumpAt=time();
 }
 setTimeout(scanDump,30000);setInterval(scanDump,60000);
 // простой экран: что происходит и что делать
 const ADV={k:[],d:[]};
+const size=risk=>Math.round(Math.min(num('cap'),num('loss')/(risk/100+.001)));
 function simple(){
   const seen=new Set();
   const list=[...ADV.k,...ADV.d].filter(a=>!seen.has(a.s)&&seen.add(a.s)).map(a=>{
-    const p=S[a.s].p,risk=(a.short?a.stop/p-1:1-a.stop/p)*100;
-    return {...a,p,risk,go:a.go&&risk>0};
+    const p=S[a.s].p,valid=a.short?a.stop>p:a.stop<p;
+    const stop=+(a.short?Math.max(a.stop,p*1.015):Math.min(a.stop,p*.985)).toPrecision(4);
+    return {...a,p,stop,risk:Math.abs(stop/p-1)*100,go:a.go&&valid};
   }).sort((a,b)=>b.go-a.go).slice(0,6);
+  $('upd').textContent=`Карточки обновлены ${time()} · пампы проверены ${dumpAt||'…'}`;
   $('simple').innerHTML=list.map(a=>{
     const color=a.go?(a.short?'--dn':'--up'):'--ln';
     const todo=a.go?(a.short?'🔴 Можно пробовать ШОРТ (заработок, если упадёт)':'🟢 Можно пробовать ЛОНГ (заработок, если вырастет)'):'✋ '+a.wait;
-    const plan=a.go?`<div>Цена сейчас: <b>${a.p}</b><br>Стоп (выйти, если ошиблись): <b>${a.stop}</b><br>Сумма сделки с плечом: не больше <b>${Math.round(num('loss')/(a.risk/100+.001))} $</b><br>Тогда на стопе потеряете около ${num('loss')} $</div>`:'';
-    return `<div class="box" style="padding:12px;border-width:2px;border-color:var(${color})"><div style="font-size:18px">${link(a.s)}: ${a.title}</div><div style="font-size:16px;font-weight:700;margin:6px 0">${todo}</div>${plan}</div>`;
+    const plan=a.go?`<div>Цена <b>${a.p}</b> · стоп <b>${a.stop}</b><br>Сумма с плечом до <b>${size(a.risk)} $</b> (на стопе около −${Math.round(size(a.risk)*a.risk/100)} $)</div>`:'';
+    return `<div class="box" style="padding:6px 8px;border-width:2px;border-color:var(${color})"><div style="font-size:13px">${link(a.s)}: ${a.title}</div><div style="font-weight:700;margin:2px 0">${todo}</div>${plan}</div>`;
   }).join('')||'<div class="box" style="padding:14px">✋ Сейчас ничего делать не нужно. Жду хороший момент.</div>';
 }
 setInterval(simple,3000);simple();
+document.addEventListener('visibilitychange',()=>{if(!document.hidden){scanDump();scanRange();scan();news()}});
 connect();
 </script>
 </body>
