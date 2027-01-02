@@ -33,12 +33,17 @@ th,td{padding:3px 5px}.two th,.two td{padding:3px 5px;font-size:12px}
 small{display:inline;margin-left:4px;font-size:10px}#kn small,#dump small{display:block;margin:0}
 #on{padding:6px!important}
 #simple{grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:6px!important}
+.fast{border:3px solid #9b4dff!important;background:rgba(155,77,255,.12)!important}
 </style>
 </head>
 <body>
 <h1>Скринер фьючерсов Binance (USDT)</h1>
 <div id="st">Подключение…</div>
 <div style="margin:10px 0"><button id="on" style="width:100%;padding:12px">Включить звук и уведомления</button></div>
+<div class="box" style="padding:6px;margin-bottom:8px"><b>💼 Моя сделка</b><br>
+<input id="pc_" placeholder="монета" style="width:80px"> <input id="pe" type="number" placeholder="цена входа" style="width:95px"> <label style="display:inline">стоп % <input id="pst" type="number" step="0.5" value="2" style="width:50px"></label><br>
+<button id="pl">Я в лонге</button> <button id="ps">Я в шорте</button>
+<div id="pos"></div></div>
 <div id="upd" style="color:var(--mu);margin-bottom:4px"></div>
 <div id="simple" style="display:grid;gap:10px"></div>
 <div class="two">
@@ -59,9 +64,10 @@ small{display:inline;margin-left:4px;font-size:10px}#kn small,#dump small{displa
 <label>Сильный: движение от, %<input id="sp1" type="number" step="0.5" value="5"></label>
 <label>Сильный: объём от, ×<input id="sk" type="number" step="0.5" value="3"></label>
 <label>Шорт: спуск идёт от, часов<input id="sh" type="number" value="12"></label>
-<label>Карточка: движение от, %<input id="kp" type="number" step="0.5" value="4"></label>
+<label>Карточка: движение от, %<input id="kp" type="number" step="0.5" value="3"></label>
 <label>Макс. убыток на сделку, $<input id="loss" type="number" value="10"></label>
 <label>Макс. сумма сделки, $<input id="cap" type="number" value="500"></label>
+<label>Быстрый памп/дамп: % за минуту<input id="fp" type="number" step="0.5" value="4"></label>
 <label>Telegram: токен бота<input id="tok" type="password"></label>
 <label>Telegram: chat id<input id="chat"></label>
 </div>
@@ -215,25 +221,24 @@ function driver(up,oi){
 const K={};
 function knifeCheck(s,x,now){
   let k=K[s];
+  const last=x.h.filter(a=>a[0]>=now-60000).map(a=>a[1]),fast=num('fp')>0&&x.q>=num('vol')*1e6&&(Math.max(...last)/Math.min(...last)-1)*100>=num('fp');
   if(!k){
     const v=x.h.map(a=>a[1]),hi=Math.max(...v),lo=Math.min(...v),down=(x.p/hi-1)*100,up=(x.p/lo-1)*100,th=num('kp');
     const d=-down>=up?-1:1,m=d<0?-down:up;
-    if(th<=0||m<th||x.q<num('vol')*1e6||Object.keys(K).length>=4)return;
+    if(th<=0||m<th||x.q<num('vol')*1e6||Object.keys(K).length>=12&&!fast)return;
     k=K[s]={d,t:now,from:d<0?hi:lo,ext:x.p,tExt:now,ding:0,oi:NaN,tOi:0};
     tones(d<0?[250,200]:[700,900],'square',.2,[200,80,200]);notify(`${d<0?'🔪 ПАДЕНИЕ':'🚀 ПАМП'} ${s} ${(d*m).toFixed(1)}%, цена ${x.p}`);
   }
+  if(fast&&!k.fast){k.fast=true;siren();notify(`🟣 БЫСТРЫЙ ${k.d<0?'ДАМП':'ПАМП'} ${s}, цена ${x.p}`)}
   if(k.d<0?x.p<k.ext:x.p>k.ext){k.ext=x.p;k.tExt=now}
 }
 async function knifeData(s,k){
-  if(k.busy)return;k.busy=true;
+  if(k.busy||Date.now()-(k.tData||0)<3000)return;k.busy=true;k.tData=Date.now();
   const get1=async p=>(await fetch('https://fapi.binance.com/'+p,{signal:AbortSignal.timeout(4000)})).json();
   const q=encodeURIComponent(s);
   try{
-    const a=await get1(`fapi/v1/klines?symbol=${q}&interval=1m&limit=32`),v=a.map(c=>+c[7]),last=a[a.length-1];
-    k.vol=Math.max(...v.slice(-3))/(v.slice(0,-3).reduce((n,c)=>n+c,0)/(v.length-3));
-    k.buy=+last[7]?+last[10]/+last[7]*100:NaN;
-    const b=await get1(`fapi/v1/ticker/bookTicker?symbol=${q}`);
-    k.spr=(b.askPrice-b.bidPrice)/+b.bidPrice*100;
+    const a=await get1(`fapi/v1/klines?symbol=${q}&interval=1m&limit=40`);
+    if(Array.isArray(a))k.a=a;
     if(Date.now()-k.tOi>30000){
       k.tOi=Date.now();
       const o=await get1(`futures/data/openInterestHist?symbol=${q}&period=5m&limit=4`);
@@ -242,40 +247,82 @@ async function knifeData(s,k){
   }catch(e){}
   k.busy=false;
 }
+// RSI за 14 минутных свечей
+function rsi(c){
+  let up=0,dn=0;
+  for(let i=c.length-14;i<c.length;i++){const d=c[i]-c[i-1];if(d>0)up+=d;else dn-=d}
+  return up+dn?up/(up+dn)*100:50;
+}
+// разворот: вес каждого признака; 🟡 ранний и подтверждённый
+// быстрое движение: анализ по секундам
+function reversalFast(x,k,now){
+  const down=k.d<0,tr=k.tr,wait=(now-k.tExt)/1000,back=Math.abs(x.p/k.ext-1)*100,move=Math.abs(k.ext/k.from-1)*100;
+  const part=(a,b)=>tr.filter(t=>t[0]>now-a&&t[0]<=now-b),sum=a=>a.reduce((n,t)=>n+t[1],0);
+  const ten=part(10000,-1000),all=sum(ten),mine=all?sum(ten.filter(t=>t[2]===down))/all*100:0;
+  let peak=0;for(let i=10000;i<90000;i+=10000)peak=Math.max(peak,sum(part(i+10000,i)));
+  const side=down?'SELL':'BUY',liq=(a,b)=>x.l.reduce((n,l)=>n+(l[2]===side&&l[0]>now-a&&l[0]<=now-b?l[1]:0),0);
+  const b=BOOK[k.s];
+  const list=[
+    [wait>=5,3,`нет нового ${down?'дна':'максимума'} ${Math.round(wait)} с`],
+    [back>=Math.max(.5,move*.15),3,`${down?'отскок':'откат'} ${back.toFixed(2)}%`],
+    [mine>=60,4,`${down?'покупки':'продажи'} за 10 с: ${mine.toFixed(0)}%`],
+    [peak>0&&all<peak*.5,2,'напор сделок спал'],
+    [liq(180000,10000)>0&&liq(10000,-1000)<liq(180000,10000)/5,2,'ликвидации затихли'],
+    [b&&now-b.t<20000&&(down?b.buy>=55:b.buy<=45),2,'стакан за разворот']];
+  const score=list.reduce((n,q)=>n+(q[0]?q[1]:0),0),strong=list[0][0]&&list[1][0]&&list[2][0]&&score>=12;
+  return {list,score,strong,early:!strong&&list[0][0]&&score>=7};
+}
+function reversal(x,k,now){
+  const a=k.a,down=k.d<0,n=a.length-1,cur=a[n],prev=a[n-1],prev2=a[n-2],near=a.slice(-10);
+  const c=a.map(r=>+r[4]),r=rsi(c),rs=near.map((_,i)=>rsi(c.slice(0,c.length-i)));
+  const buy=q=>+q[7]?+q[10]/+q[7]*100:50,mine=q=>down?buy(q):100-buy(q);
+  const wick=near.some(q=>{const [o,h,l,cl]=[+q[1],+q[2],+q[3],+q[4]];return h>l&&(down?l<=k.ext*1.003&&(Math.min(o,cl)-l)/(h-l)>=.45:h>=k.ext*.997&&(h-Math.max(o,cl))/(h-l)>=.45)});
+  const vols=a.map(q=>+q[7]),base=vols.slice(0,-10).reduce((p,v)=>p+v,0)/(vols.length-10),top=Math.max(...vols.slice(-10));
+  const side=down?'SELL':'BUY',liq=(from,to)=>x.l.reduce((p,l)=>p+(l[2]===side&&l[0]>now-from&&l[0]<=now-to?l[1]:0),0);
+  const lNew=liq(30000,-1000),lOld=liq(180000,30000),b=BOOK[k.s],btc=S.BTCUSDT?S.BTCUSDT.move:0;
+  const back=Math.abs(x.p/k.ext-1)*100,wait=(now-k.tExt)/1000;
+  const turn=down?+prev[4]>+prev2[2]||x.p>+prev[2]:+prev[4]<+prev2[3]||x.p<+prev[3];
+  const list=[
+    [wait>=20,2,`нет нового ${down?'дна':'максимума'} ${Math.round(wait)} с`],
+    [back>=.4,1,`${down?'отскок':'откат'} ${back.toFixed(2)}%`],
+    [turn,3,`минутки ${down?'пробили вверх прошлую свечу':'пробили вниз прошлую свечу'}`],
+    [Math.max(mine(cur),mine(prev))>=55,2,down?'пошли покупки':'пошли продажи'],
+    [wick,1,`хвост свечи на ${down?'дне':'вершине'}`],
+    [top>=base*3&&vols[n-1]<top*.6,1,'всплеск объёма прошёл'],
+    [down?Math.min(...rs)<=25&&r>Math.min(...rs)+5:Math.max(...rs)>=75&&r<Math.max(...rs)-5,2,`RSI ${r.toFixed(0)} разворачивается`],
+    [lOld>0&&lNew<lOld/3,1,'ликвидации затихли'],
+    [b&&now-b.t<20000&&(down?b.buy>=55:b.buy<=45),1,'стакан за разворот'],
+    [k.oi<=-1,1,'позиции закрываются'],
+    [down?btc>-.3:btc<.3,1,'BTC не мешает']];
+  const score=list.reduce((p,q)=>p+(q[0]?q[1]:0),0),quiet=wait>=20;
+  const strong=quiet&&turn&&list[3][0]&&score>=10;
+  const early=!strong&&quiet&&score>=6&&(wick||list[6][0]||list[3][0]);
+  return {list,score,strong,early};
+}
 function knifeDraw(){
   const now=Date.now(),cards=[];ADV.k=[];
   for(const [s,k] of Object.entries(K)){
-    const x=S[s],down=k.d<0;
-    if(now-k.t>600000||(down?x.p>k.ext+(k.from-k.ext)*.6:x.p<k.ext-(k.ext-k.from)*.6)){delete K[s];continue}
+    const x=S[s],down=k.d<0;k.s=s;
+    if(now-k.t>1800000||(down?x.p>k.ext+(k.from-k.ext)*.6:x.p<k.ext-(k.ext-k.from)*.6)){delete K[s];continue}
     knifeData(s,k);
-    // при падении закрывают лонги (SELL), при пампе шорты (BUY)
-    const side=down?'SELL':'BUY',sum=(a,b)=>x.l.reduce((n,l)=>n+(l[2]===side&&l[0]>now-a&&l[0]<=now-b?l[1]:0),0);
-    const liqNew=sum(30000,-1000),liqOld=sum(120000,30000);
-    const wait=Math.round((now-k.tExt)/1000),back=Math.abs(x.p/k.ext-1)*100,btc=S.BTCUSDT?S.BTCUSDT.move:0;
-    const checks=[
-      [wait>=30,`нет нового ${down?'дна':'максимума'} ${wait} с`],
-      [back>=.5,`${down?'отскок':'откат'} ${back.toFixed(2)}%`],
-      [down?k.buy>=55:k.buy<=45,`покупки ${isFinite(k.buy)?k.buy.toFixed(0)+'%':'—'}`],
-      [k.vol>=3,`объём ×${isFinite(k.vol)?k.vol.toFixed(1):'—'}`],
-      [liqOld>0&&liqNew<liqOld/3,`ликвидации ${down?'лонгов':'шортов'}: ${money(liqNew)} за 30 с, до этого ${money(liqOld)}`],
-      [down?btc>-.3:btc<.3,`BTC ${btc.toFixed(2)}%`],
-      [k.spr<=.15,`спред ${isFinite(k.spr)?k.spr.toFixed(2)+'%':'—'}`]];
-    const n=checks.filter(c=>c[0]).length,ready=n>=5&&checks[0][0]&&checks[1][0];
+    if(k.fast&&k.sub!==ws&&ws.readyState===1){ws.send(JSON.stringify({method:'SUBSCRIBE',params:[s.toLowerCase()+'@aggTrade'],id:Date.now()}));k.sub=ws}
+    const quick=k.fast&&now-k.tExt<180000&&k.tr&&k.tr.length;
+    if(!quick&&(!k.a||k.a.length<30))continue;
+    const v=quick?reversalFast(x,k,now):reversal(x,k,now),go=v.strong,early=v.early;
     const stop=+(down?Math.min(k.ext*.995,x.p*.985):Math.max(k.ext*1.005,x.p*1.015)).toPrecision(4),risk=Math.abs(1-stop/x.p)*100;
-    if(ready&&now-k.ding>60000){k.ding=now;chimeKnife();notify(`✅ ${s}: ${down?'падение':'памп'} тормозит ${n}/7, цена ${x.p}, стоп ${stop}`)}
-    ADV.k.push({s,go:ready,short:!down,stop,title:down?(ready?'Падение остановилось':'Сильно падает'):(ready?'Рост остановился':'Сильно растёт'),wait:down?'Пока НЕ покупать':'Пока НЕ шортить'});
-    const at=x.h24&&x.l24?`за 24ч ${pc(x.day)}, до максимума ${((x.h24/x.p-1)*100).toFixed(1)}%, до минимума ${((1-x.l24/x.p)*100).toFixed(1)}%`:'';
-    cards.push(`<div class="box" style="padding:10px;border-width:2px;border-color:var(${ready?(down?'--up':'--dn'):'--ln'})">
-<b>${down?'🔪':'🚀'} ${link(s)}</b> ${x.p} ${pc((x.p/k.from-1)*100)} · <b>${n}/7</b> ${ready?(down?'✅ смотрите лонг':'✅ смотрите шорт'):'⛔ рано'}
-<div><b>${driver(!down,k.oi)||'⚪ жду данные по интересу'}</b></div>
-<small>${checks.map(c=>(c[0]?'✅ ':'▫️ ')+c[1]).join('<br>')}</small>
-Стоп ${stop} (риск ${risk.toFixed(1)}%) · позиция до ${size(risk)} $
-<small>${at}<br>открытый интерес ${isFinite(k.oi)?k.oi.toFixed(1)+'%':'—'} · фандинг ${fund(x)}</small></div>`);
+    if(go&&now-(k.ding||0)>120000){k.ding=now;chimeKnife();notify(`✅ РАЗВОРОТ ${s}: ${down?'вверх':'вниз'}, цена ${x.p}, стоп ${stop}`)}
+    else if(early&&now-(k.ding2||0)>120000&&now-(k.ding||0)>120000){k.ding2=now;tick();notify(`🟡 ${s}: похоже на разворот ${down?'вверх':'вниз'}, цена ${x.p}`)}
+    ADV.k.push({s,go,early,fast:k.fast,short:!down,stop,title:go?`Разворот ${down?'вверх после падения':'вниз после роста'}`:early?'Похоже на разворот':down?'Ещё падает':'Ещё растёт',wait:down?'Пока НЕ покупать':'Пока НЕ шортить'});
+    cards.push(`<div class="box${k.fast?' fast':''}" style="padding:8px;border-color:var(${go?(down?'--up':'--dn'):'--ln'})">
+<b>${down?'🔪':'🚀'} ${link(s)}</b> ${x.p} ${pc((x.p/k.from-1)*100)} · сила разворота <b>${v.score}/16${k.fast?' · 🟣 БЫСТРЫЙ':''}</b> ${go?'✅ подтверждён':early?'🟡 ранний':'⛔ рано'}
+<div>${driver(!down,k.oi)}</div>
+<small>${v.list.map(q=>(q[0]?'✅ ':'▫️ ')+q[2]).join('<br>')}</small>
+Стоп ${stop} (${risk.toFixed(1)}%) · позиция до ${Math.round(size(risk)*(k.fast?.5:1))} $ · фандинг ${fund(x)}</div>`);
   }
   $('kn').innerHTML=cards.join('')||'<div style="color:var(--mu)">Пока резких движений нет</div>';
 }
 const chimeKnife=()=>tones([660,880,1320],'triangle',.18,[80,60,80,60,300]);
-setInterval(knifeDraw,3000);
+setInterval(knifeDraw,1000);
 function onLiq(e){
   const o=e.o;if(!o.s.endsWith('USDT'))return;
   const sum=+o.ap*+o.z,x=get(o.s),now=Date.now();
@@ -292,6 +339,10 @@ function connect(){
     if(!stream)return;
     if(stream.startsWith('!miniTicker'))data.forEach(onTicker);
     else if(stream.startsWith('!markPrice'))data.forEach(d=>{if(d.s.endsWith('USDT'))get(d.s).f=+d.r});
+    else if(stream.endsWith('@aggTrade')){
+      const k=K[data.s];
+      if(k){k.tr=k.tr||[];k.tr.push([Date.now(),data.p*data.q,!data.m]);while(k.tr[0][0]<Date.now()-90000)k.tr.shift()}
+    }
     else (Array.isArray(data)?data:[data]).forEach(onLiq);
   };
   ws.onclose=e=>{code=e.code;if(!rest)$('st').textContent=`Поток недоступен (код ${code}), пробую запасной режим…`;setTimeout(connect,rest?30000:3000)};
@@ -499,27 +550,109 @@ async function scanDump(){
   }).join('')||'<div style="color:var(--mu)">Сейчас подходящих нет</div>';
   dumping=false;dumpAt=time();
 }
-setTimeout(scanDump,30000);setInterval(scanDump,60000);
+setTimeout(scanDump,30000);setInterval(scanDump,20000);
 // простой экран: что происходит и что делать
 const ADV={k:[],d:[]};
 const size=risk=>Math.round(Math.min(num('cap'),num('loss')/(risk/100+.001)));
+// стакан: заявки в пределах 2% от цены и самые крупные «стены»
+const BOOK={};let shown=[],booking=false;
+async function books(){
+  if(booking)return;booking=true;
+  for(const s of shown){
+    try{
+      const r=await fetch(`https://fapi.binance.com/fapi/v1/depth?symbol=${encodeURIComponent(s)}&limit=500`,{signal:AbortSignal.timeout(5000)});
+      if(!r.ok)break;
+      const d=await r.json(),mid=(+d.bids[0][0]+ +d.asks[0][0])/2;
+      const side=(rows,old)=>{
+        let sum=0,wall={p:0,usd:0};
+        for(const [p,q] of rows){
+          if(Math.abs(p/mid-1)>.02)break;
+          const usd=p*q;sum+=usd;if(usd>wall.usd)wall={p:+p,usd};
+        }
+        wall.since=old&&old.wall.p===wall.p?old.wall.since:Date.now();
+        return {sum,wall};
+      };
+      const o=BOOK[s],bid=side(d.bids,o&&o.bid),ask=side(d.asks,o&&o.ask);
+      BOOK[s]={bid,ask,buy:bid.sum/(bid.sum+ask.sum)*100,t:Date.now()};
+    }catch(e){}
+  }
+  booking=false;
+}
+setInterval(books,6000);
+function bookText(b){
+  const wall=(w,name)=>`${name} <b>${+w.p.toPrecision(5)}</b> (${money(w.usd)}, стоит ${Math.round((Date.now()-w.since)/1000)} с)`;
+  const who=b.buy>=60?'сильнее покупатели':b.buy<=40?'сильнее продавцы':'силы примерно равны';
+  return `<div>Стакан: ${who} (покупки ${b.buy.toFixed(0)}%)<br>${wall(b.ask.wall,'Стена сверху')}<br>${wall(b.bid.wall,'Стена снизу')}</div>`;
+}
 function simple(){
   const seen=new Set();
-  const list=[...ADV.k,...ADV.d].filter(a=>!seen.has(a.s)&&seen.add(a.s)).map(a=>{
+  const rank=a=>a.go?2:a.early?1:0;
+  const list=[...ADV.k,...ADV.d].sort((a,b)=>rank(b)-rank(a)).filter(a=>!seen.has(a.s)&&seen.add(a.s)).map(a=>{
     const p=S[a.s].p,valid=a.short?a.stop>p:a.stop<p;
     const stop=+(a.short?Math.max(a.stop,p*1.015):Math.min(a.stop,p*.985)).toPrecision(4);
-    return {...a,p,stop,risk:Math.abs(stop/p-1)*100,go:a.go&&valid};
-  }).sort((a,b)=>b.go-a.go).slice(0,6);
+    return {...a,p,stop,risk:Math.abs(stop/p-1)*100,go:a.go&&valid,early:a.early&&valid};
+  }).slice(0,8);
+  shown=[...new Set([...list.map(a=>a.s),...Object.keys(K)])].slice(0,8);
+  for(const a of list){
+    const b=BOOK[a.s];
+    a.book=b&&Date.now()-b.t<20000?b:null;
+    if(a.go&&a.book&&(a.short?a.book.buy>=60:a.book.buy<=40)){a.go=false;a.wait='Ждать: стакан сейчас против этой сделки'}
+  }
   $('upd').textContent=`Карточки обновлены ${time()} · пампы проверены ${dumpAt||'…'}`;
   $('simple').innerHTML=list.map(a=>{
     const color=a.go?(a.short?'--dn':'--up'):'--ln';
-    const todo=a.go?(a.short?'🔴 Можно пробовать ШОРТ (заработок, если упадёт)':'🟢 Можно пробовать ЛОНГ (заработок, если вырастет)'):'✋ '+a.wait;
-    const plan=a.go?`<div>Цена <b>${a.p}</b> · стоп <b>${a.stop}</b><br>Сумма с плечом до <b>${size(a.risk)} $</b> (на стопе около −${Math.round(size(a.risk)*a.risk/100)} $)</div>`:'';
-    return `<div class="box" style="padding:6px 8px;border-width:2px;border-color:var(${color})"><div style="font-size:13px">${link(a.s)}: ${a.title}</div><div style="font-weight:700;margin:2px 0">${todo}</div>${plan}</div>`;
+    const soon=`🟡 Приготовиться к ${a.short?'ШОРТУ':'ЛОНГУ'}, ждать подтверждения`;
+    const todo=a.go?(a.short?'🔴 Можно пробовать ШОРТ (заработок, если упадёт)':'🟢 Можно пробовать ЛОНГ (заработок, если вырастет)'):a.early?soon:'✋ '+a.wait;
+    const plan=a.go?`<div>Цена <b>${a.p}</b> · стоп <b>${a.stop}</b><br>Сумма с плечом до <b>${Math.round(size(a.risk)*(a.fast?.5:1))} $</b> (на стопе около −${Math.round(size(a.risk)*(a.fast?.5:1)*a.risk/100)} $)</div>`:'';
+    return `<div class="box${a.fast?' fast':''}" style="padding:6px 8px;border-width:2px;border-color:var(${color})"><div style="font-size:13px">${a.fast?'🟣 БЫСТРАЯ ':''}${link(a.s)}: ${a.title}</div><div style="font-weight:700;margin:2px 0">${todo}</div>${plan}${a.book?bookText(a.book):'<div>Стакан загружается…</div>'}</div>`;
   }).join('')||'<div class="box" style="padding:14px">✋ Сейчас ничего делать не нужно. Жду хороший момент.</div>';
 }
-setInterval(simple,3000);simple();
+setInterval(simple,1000);simple();
 document.addEventListener('visibilitychange',()=>{if(!document.hidden){scanDump();scanRange();scan();news()}});
+// сопровождение своей сделки: когда выходить
+let POS=[];try{POS=JSON.parse(localStorage.getItem('scr_pos'))||[]}catch(e){}
+const savePos=()=>{try{localStorage.setItem('scr_pos',JSON.stringify(POS,(k,v)=>['el','k','ding','level'].includes(k)?undefined:v))}catch(e){}};
+function drawPos(){
+  $('pos').innerHTML='';
+  for(const p of POS){
+    const d=document.createElement('div'),t=document.createElement('div'),b=document.createElement('button');
+    b.textContent='Сделка закрыта';b.onclick=()=>{POS=POS.filter(q=>q!==p);savePos();drawPos()};
+    d.style.marginTop='6px';p.el=t;t.textContent='Жду цену…';d.append(t,b);$('pos').append(d);
+  }
+}
+function addPos(dir){
+  let s=$('pc_').value.trim().toUpperCase();if(s&&!s.endsWith('USDT'))s+='USDT';
+  const entry=num('pe')||S[s]?.p;
+  if(!S[s]||!entry){alert('Не нашёл монету. Напишите, например, ENJ');return}
+  const st=num('pst')||2;
+  POS.push({s,dir,entry,stop:+(entry*(1-dir*st/100)).toPrecision(4),best:0,t:Date.now()});
+  $('pc_').value=$('pe').value='';savePos();drawPos();
+}
+$('pl').onclick=()=>addPos(1);$('ps').onclick=()=>addPos(-1);
+function watchPos(){
+  const now=Date.now();
+  for(const p of POS){
+    const x=S[p.s];if(!x||!x.p||!p.el)continue;
+    if(x.t<now-15000){p.el.textContent=`⚠️ ${p.s}: нет свежей цены, смотрите на Binance`;continue}
+    const k=p.k||(p.k={d:1});knifeData(p.s,k);
+    const g=(x.p/p.entry-1)*100*p.dir;p.best=Math.max(p.best,g);
+    let why='',level=0;
+    if((x.p-p.stop)*p.dir<=0){why='цена дошла до стопа';level=2}
+    else if(p.best>=1.5&&g<=p.best*.6){why=`отдали ${(p.best-g).toFixed(1)}% из ${p.best.toFixed(1)}% прибыли`;level=2}
+    else if(g>0&&k.a&&k.a.length>20){
+      const a=k.a,n=a.length-1,prev=a[n-1],two=a[n-2],c=a.map(q=>+q[4]),r=rsi(c),buy=+prev[7]?+prev[10]/+prev[7]*100:50;
+      const turn=p.dir>0?+prev[4]<+two[3]&&buy<=45:+prev[4]>+two[2]&&buy>=55;
+      if(turn){why='минутки развернулись против вас';level=2}
+      else if(g>=1&&(p.dir>0?r>=75:r<=25)){why=`движение перегрето (RSI ${r.toFixed(0)}): закройте часть`;level=1}
+    }
+    if(!level&&g>=Math.abs(p.entry-p.stop)/p.entry*200){why='прибыль вдвое больше риска: закройте часть';level=1}
+    const text=level===2?'🚨 ВЫХОДИТЬ':level===1?'💰 ЗАБРАТЬ ЧАСТЬ':'✋ Держать по плану';
+    p.el.innerHTML=`<b>${link(p.s)} ${p.dir>0?'лонг':'шорт'}</b> ${pc(g)} (без плеча)<br><b style="font-size:14px">${text}</b> ${why}<br>вход ${p.entry} · стоп ${p.stop} · сейчас ${x.p}`;
+    if(level&&(level>(p.level||0)||now-(p.ding||0)>60000)){p.ding=now;siren();notify(`${text} ${p.s}: ${why}, цена ${x.p}`)}
+    p.level=level;
+  }
+}
+drawPos();setInterval(watchPos,1000);
 connect();
 </script>
 </body>
