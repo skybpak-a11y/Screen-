@@ -44,6 +44,12 @@ small{display:inline;margin-left:4px;font-size:10px}#kn small,#dump small{displa
 <input id="pc_" placeholder="монета" style="width:80px"> <input id="pe" type="number" placeholder="цена входа" style="width:95px"> <label style="display:inline">стоп % <input id="pst" type="number" step="0.5" value="2" style="width:50px"></label><br>
 <button id="pl">Я в лонге</button> <button id="ps">Я в шорте</button>
 <div id="pos"></div></div>
+<div class="box" style="padding:6px;margin-bottom:8px"><b>🤖 Чат по моей сделке (Claude)</b>
+<select id="model" style="font:inherit;max-width:100%;background:var(--card);color:var(--tx)"><option value="claude-fable-5-2">Fable 5.2, самая сильная</option><option value="claude-opus-5-6">Opus 5.6</option><option value="claude-sonnet-5-6">Sonnet 5.6, быстрее</option></select>
+<div id="aichat" style="max-height:260px;overflow-y:auto;white-space:pre-wrap;margin:4px 0"></div>
+<textarea id="q" rows="2" placeholder="Например: я в шорте ENJ, держать или выходить?" style="width:100%;box-sizing:border-box;font:inherit"></textarea>
+<button id="now">Что мне делать?</button> <button id="ask">Спросить</button> <button id="copy">Скопировать для чата (без ключа)</button>
+<details><summary>Ключ API</summary><input id="key" type="password" placeholder="sk-ant-…" style="width:100%;box-sizing:border-box"></details></div>
 <div id="upd" style="color:var(--mu);margin-bottom:4px"></div>
 <div id="simple" style="display:grid;gap:10px"></div>
 <div class="two">
@@ -653,6 +659,54 @@ function watchPos(){
   }
 }
 drawPos();setInterval(watchPos,1000);
+// чат с ИИ: к вопросу прикладываются свежие данные по монете
+const HIST=[];
+function say(who,text){const d=document.createElement('div');d.textContent=who+': '+text;d.style.marginBottom='6px';$('aichat').append(d);$('aichat').scrollTop=1e9;return d}
+async function market(q){
+  const words=q.toUpperCase().match(/[A-Z0-9]{2,}/g)||[];
+  const names=[...new Set([...POS.map(p=>p.s),...words.map(w=>w.endsWith('USDT')?w:w+'USDT')])].filter(s=>S[s]).slice(0,3);
+  let out=`Время: ${time()}. BTC за окно: ${S.BTCUSDT?S.BTCUSDT.move.toFixed(2):'?'}%.`;
+  const get1=async p=>{try{const r=await fetch('https://fapi.binance.com/'+p,{signal:AbortSignal.timeout(6000)});return r.ok?await r.json():null}catch(e){return null}};
+  for(const s of names){
+    const x=S[s],c=encodeURIComponent(s);
+    const [m1,m15,oi]=await Promise.all([get1(`fapi/v1/klines?symbol=${c}&interval=1m&limit=30`),get1(`fapi/v1/klines?symbol=${c}&interval=15m&limit=48`),get1(`futures/data/openInterestHist?symbol=${c}&period=15m&limit=8`)]);
+    const k=a=>Array.isArray(a)?a.map(r=>[r[1],r[2],r[3],r[4],Math.round(r[7]/1000),+r[7]?Math.round(r[10]/r[7]*100):0].join(',')).join(';'):'нет';
+    const b=BOOK[s];
+    out+=`\n${s}: цена ${x.p}, за 24ч ${x.day.toFixed(1)}%, оборот ${money(x.q)}, фандинг ${fund(x)}.`
+      +`\nСвечи 1м (o,h,l,c,объём тыс$,% покупок): ${k(m1)}\nСвечи 15м: ${k(m15)}`
+      +`\nОткрытый интерес по 15м: ${Array.isArray(oi)?oi.map(o=>Math.round(o.sumOpenInterest)).join(','):'нет'}`
+      +(b&&Date.now()-b.t<30000?`\nСтакан ±2%: покупки ${b.buy.toFixed(0)}%, стена сверху ${b.ask.wall.p}, снизу ${b.bid.wall.p}`:'');
+  }
+  for(const p of POS)out+=`\nМоя сделка: ${p.s} ${p.dir>0?'лонг':'шорт'}, вход ${p.entry}, стоп в скринере ${p.stop}, сейчас ${S[p.s]?.p??'?'}, результат без плеча ${S[p.s]?.p?((S[p.s].p/p.entry-1)*100*p.dir).toFixed(2)+'%':'?'}.`;
+  return out;
+}
+const RULES='Ты помощник трейдера фьючерсов Binance. Отвечай по-русски, коротко и простыми словами. Если есть открытая сделка, начни с одной строки «Сейчас: держать / закрыть часть / выйти / неясно». Затем: почему (2-3 факта из данных), где стоп, при какой цене менять решение. Если сделки нет, так же: «Сейчас: ждать / смотреть лонг / смотреть шорт». Не советуй отодвигать стоп дальше или усредняться в убыток. Опирайся только на приложенные данные, новости тебе неизвестны. Это оценка, а не гарантия: не обещай результат и честно говори, если перевеса нет.';
+$('ask').onclick=async()=>{
+  const q=$('q').value.trim(),key=$('key').value.trim();
+  if(!q)return;
+  if(!key){say('⚠️','Впишите ключ API или нажмите «Скопировать для чата»');return}
+  $('ask').disabled=true;say('Вы',q);$('q').value='';
+  const d=say('ИИ','думаю…');
+  try{
+    const content=q+'\n\n[Данные скринера]\n'+await market(q);
+    const r=await fetch('https://api.anthropic.com/v1/messages',{method:'POST',headers:{'content-type':'application/json','x-api-key':key,'anthropic-version':'2023-06-01','anthropic-dangerous-direct-browser-access':'true'},
+      body:JSON.stringify({model:$('model').value,max_tokens:8000,system:RULES,messages:[...HIST.slice(-6),{role:'user',content}]})});
+    const j=await r.json();
+    if(!r.ok)throw new Error(j.error?.message||r.status);
+    const a=j.content.filter(c=>c.type==='text').map(c=>c.text).join('');
+    if(!a)throw new Error('пустой ответ, повторите');
+    d.textContent='ИИ: '+a;HIST.push({role:'user',content:q},{role:'assistant',content:a});
+  }catch(e){d.textContent='⚠️ Ошибка: '+e.message}
+  $('ask').disabled=false;
+};
+try{const m=localStorage.getItem('scr_model');if(m)$('model').value=m}catch(e){}
+$('model').onchange=()=>{try{localStorage.setItem('scr_model',$('model').value)}catch(e){}};
+$('now').onclick=()=>{if($('ask').disabled)return;$('q').value=POS.length?'Что мне сейчас делать с моей сделкой?':'Сделки нет. Есть ли сейчас что-то стоящее? BTC';$('ask').click()};
+$('q').onkeydown=e=>{if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();if(!$('ask').disabled)$('ask').click()}};
+$('copy').onclick=async()=>{
+  const text=RULES+'\n\nВопрос: '+($('q').value.trim()||'Что делать по этим данным?')+'\n\n'+await market($('q').value);
+  try{await navigator.clipboard.writeText(text);say('✅','Скопировано. Вставьте в чат claude.ai')}catch(e){say('⚠️','Не удалось скопировать, попробуйте ещё раз')}
+};
 connect();
 </script>
 </body>
