@@ -80,7 +80,7 @@ small{display:inline;margin-left:4px;font-size:10px}#kn small,#dump small{displa
 <div id="btc" style="color:var(--dn);font-weight:600;margin-top:10px"></div>
 <h2>🔪🚀 Резкие движения сейчас</h2>
 <div id="kn" style="display:grid;gap:8px"><div style="color:var(--mu)">Пока резких движений нет</div></div>
-<h2>🎯 После пампа: ждём слив</h2>
+<h2>🎯 Пробои: лонг после слива, шорт после пампа</h2>
 <label>Следить всегда (через запятую)<input id="watch" style="width:100%;box-sizing:border-box" placeholder="BICO, STAR, TURBO"></label>
 <div id="dump" style="display:grid;gap:8px;margin-top:8px;max-height:460px;overflow-y:auto"><div style="color:var(--mu)">Ищу, около минуты…</div></div>
 <h2>📐 Проторговка у уровня</h2>
@@ -510,12 +510,33 @@ function dumpSigns(k){
   const last4=k.slice(-4),all=last4.reduce((a,x)=>a+ +x[7],0),sell=all?100-last4.reduce((a,x)=>a+ +x[10],0)/all*100:NaN;
   const broke=c[n-1]<bot||price<bot*.995;
   const repeat=k.filter(a=>a[4]/a[1]>1.1).length>=2;
-  return {price,peak,top,bot,broke,repeat,sell,off:(price/peak-1)*100,
+  return {long:false,age:n-pi,price,peak,top,bot,broke,repeat,sell,off:(price/peak-1)*100,
     checks:[[Math.max(...h.slice(-8))<Math.max(...h.slice(-24,-8)),'максимумы понижаются'],
       [price<ma7&&ma7<ma25,'цена ниже MA7, MA7 ниже MA25'],
       [volNow<volMax*.3,'объём после пампа затух'],
       [broke||(price-bot)/(top-bot)<=.25,broke?'пробита нижняя граница':'цена у нижней границы'],
       [sell>=53,`продажи ${isFinite(sell)?sell.toFixed(0)+'%':'—'}`]]};
+}
+// зеркально для лонга: после слива и проторговки признаки, что пойдёт вверх
+function pumpSigns(k){
+  if(k.length<60)return null;
+  const h=k.map(a=>+a[2]),l=k.map(a=>+a[3]),c=k.map(a=>+a[4]),v=k.map(a=>+a[7]),n=k.length-1;
+  const low=Math.min(...l),li=l.indexOf(low),base=Math.max(...h.slice(Math.max(0,li-96),li+1));
+  const price=c[n];
+  if(base/low<1.2||n-li<8||price>base*.92)return null;
+  const avg=a=>a.reduce((x,y)=>x+y,0)/a.length;
+  const top=Math.max(...h.slice(n-17,n-1)),bot=Math.min(...l.slice(n-17,n-1));
+  const ma7=avg(c.slice(-7)),ma25=avg(c.slice(-25));
+  const volMax=Math.max(...v.slice(Math.max(0,li-8),li+9)),volNow=avg(v.slice(-9,-1));
+  const last4=k.slice(-4),all=last4.reduce((a,x)=>a+ +x[7],0),buy=all?last4.reduce((a,x)=>a+ +x[10],0)/all*100:NaN;
+  const broke=c[n-1]>top||price>top*1.005;
+  const repeat=k.filter(a=>a[4]/a[1]<.9).length>=2;
+  return {long:true,age:n-li,price,low,top,bot,broke,repeat,off:(price/low-1)*100,
+    checks:[[Math.min(...l.slice(-8))>Math.min(...l.slice(-24,-8)),'минимумы повышаются'],
+      [price>ma7&&ma7>ma25,'цена выше MA7, MA7 выше MA25'],
+      [volNow<volMax*.3,'объём после слива затух'],
+      [broke||(top-price)/(top-bot)<=.25,broke?'пробита верхняя граница':'цена у верхней границы'],
+      [buy>=53,`покупки ${isFinite(buy)?buy.toFixed(0)+'%':'—'}`]]};
 }
 const told={};let dumping=false,dumpAt='';
 async function scanDump(){
@@ -529,13 +550,15 @@ async function scanDump(){
   for(const s of list){
     const q=encodeURIComponent(s);
     try{
-      const d=dumpSigns(await get1(`fapi/v1/klines?symbol=${q}&interval=15m&limit=192`));
+      const k=await get1(`fapi/v1/klines?symbol=${q}&interval=15m&limit=192`);
+      // если подходят обе стороны, берём ту, где экстремум свежее
+      const d=[dumpSigns(k),pumpSigns(k)].filter(Boolean).sort((a,b)=>a.age-b.age)[0];
       if(!d)continue;
       let oi=NaN,book=NaN;
       try{const o=await get1(`futures/data/openInterestHist?symbol=${q}&period=15m&limit=5`);oi=(o[o.length-1].sumOpenInterest/o[0].sumOpenInterest-1)*100}catch(e){}
       try{const b=await get1(`fapi/v1/depth?symbol=${q}&limit=20`),sum=a=>a.reduce((n,r)=>n+r[0]*r[1],0),bid=sum(b.bids),ask=sum(b.asks);book=ask/(bid+ask)*100}catch(e){}
       const f=S[s].f;
-      d.checks.push([oi<=-2,`открытый интерес за час ${isFinite(oi)?oi.toFixed(1)+'%':'—'}`],[f>=0,`фандинг ${fund(S[s])}`],[book>=55,`в стакане продавцов ${isFinite(book)?book.toFixed(0)+'%':'—'}`]);
+      d.checks.push([d.long?oi>=2:oi<=-2,`открытый интерес за час ${isFinite(oi)?oi.toFixed(1)+'%':'—'}`],[d.long?f<=0:f>=0,`фандинг ${fund(S[s])}`],[d.long?book<=45:book>=55,`в стакане ${d.long?'покупателей':'продавцов'} ${isFinite(book)?(d.long?100-book:book).toFixed(0)+'%':'—'}`]);
       d.n=d.checks.filter(c=>c[0]).length;d.f=f;
       out.push([s,d]);
     }catch(e){}
@@ -544,15 +567,17 @@ async function scanDump(){
   out.sort((a,b)=>(b[1].broke-a[1].broke)||(b[1].n-a[1].n));
   ADV.d=[];
   $('dump').innerHTML=out.map(([s,d])=>{
-    const stop=+Math.max(d.broke?d.bot*1.015:d.top*1.005,d.price*1.015).toPrecision(4),risk=(stop/d.price-1)*100;
-    const squeeze=d.f<=-.001,go=d.broke&&d.n>=5&&!squeeze&&risk>0&&risk<=10;
-    const status=squeeze?'⛔ шортов слишком много, риск выноса вверх':go?'🔻 пробой вниз, проверьте график':d.broke?'⚠️ пробой слабый':'⏳ ждать пробоя';
-    if(go&&Date.now()-(told[s]||0)>3600000){told[s]=Date.now();siren();notify(`🔻 ${s}: пробой вниз после пампа ${d.n}/8, цена ${d.price}, стоп ${stop}`)}
-    ADV.d.push({s,go,short:true,stop,title:squeeze?'Опасно шортить':go?'После взлёта пошла вниз':'Был взлёт, сейчас топчется',wait:squeeze?'Не трогать':`Ждать. Смотреть шорт, только если цена станет ниже ${+d.bot.toPrecision(4)}`});
-    return `<div class="box" style="padding:10px;flex-shrink:0;border-color:var(${go?'--dn':'--ln'})">
-<b>${link(s)}</b> ${d.price} · от пика ${pc(d.off)} · <b>${d.n}/8</b><div><b>${status}</b></div>
-<small>${d.checks.map(c=>(c[0]?'✅ ':'▫️ ')+c[1]).join('<br>')}${d.repeat?'<br>⚠️ здесь уже были повторные рывки вверх':''}</small>
-Уровень пробоя ${+d.bot.toPrecision(4)}${risk>0?` · стоп ${stop} (${risk.toFixed(1)}%) · позиция до ${size(risk)} $`:''}</div>`;
+    const L=d.long,level=+(L?d.top:d.bot).toPrecision(4);
+    const stop=+(L?Math.min(d.broke?d.top*.985:d.bot*.995,d.price*.985):Math.max(d.broke?d.bot*1.015:d.top*1.005,d.price*1.015)).toPrecision(4),risk=Math.abs(stop/d.price-1)*100;
+    const crowd=L?d.f>=.001:d.f<=-.001,go=d.broke&&d.n>=5&&!crowd&&risk>0&&risk<=10;
+    const status=crowd?(L?'⛔ лонгов слишком много, риск резкого сброса':'⛔ шортов слишком много, риск выноса вверх'):go?(L?'🚀 пробой вверх, проверьте график':'🔻 пробой вниз, проверьте график'):d.broke?'⚠️ пробой слабый':'⏳ ждать пробоя';
+    const key=s+(L?':L':':S');
+    if(go&&Date.now()-(told[key]||0)>3600000){told[key]=Date.now();siren();notify(`${L?'🚀':'🔻'} ${s}: пробой ${L?'вверх после слива':'вниз после пампа'} ${d.n}/8, цена ${d.price}, стоп ${stop}`)}
+    ADV.d.push({s,go,short:!L,stop,title:crowd?(L?'Опасно лонговать':'Опасно шортить'):go?(L?'После слива пошла вверх':'После взлёта пошла вниз'):(L?'Был слив, сейчас топчется':'Был взлёт, сейчас топчется'),wait:crowd?'Не трогать':`Ждать. Смотреть ${L?'лонг':'шорт'}, только если цена станет ${L?'выше':'ниже'} ${level}`});
+    return `<div class="box" style="padding:10px;flex-shrink:0;border-color:var(${go?(L?'--up':'--dn'):'--ln'})">
+<b>${L?'ЛОНГ':'ШОРТ'} ${link(s)}</b> ${d.price} · от ${L?'дна':'пика'} ${pc(d.off)} · <b>${d.n}/8</b><div><b>${status}</b></div>
+<small>${d.checks.map(c=>(c[0]?'✅ ':'▫️ ')+c[1]).join('<br>')}${d.repeat?`<br>⚠️ здесь уже были повторные рывки ${d.long?'вниз':'вверх'}`:''}</small>
+Уровень пробоя ${level}${risk>0?` · стоп ${stop} (${risk.toFixed(1)}%) · позиция до ${size(risk)} $`:''}</div>`;
   }).join('')||'<div style="color:var(--mu)">Сейчас подходящих нет</div>';
   dumping=false;dumpAt=time();
 }
